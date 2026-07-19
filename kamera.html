@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#000000" />
+  <title>Foťák 📷</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html, body {
+      height: 100%;
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+    }
+
+    #video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+    /* Zrcadlení předního foťáku pro přirozený pocit */
+    #video.mirror { transform: scaleX(-1); }
+
+    /* Mřížka */
+    #grid {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+    }
+    #grid.on { display: block; }
+    #grid::before, #grid::after,
+    #grid > span::before, #grid > span::after {
+      content: "";
+      position: absolute;
+      background: rgba(255,255,255,0.35);
+    }
+    #grid::before { left: 33.33%; top: 0; bottom: 0; width: 1px; }
+    #grid::after  { left: 66.66%; top: 0; bottom: 0; width: 1px; }
+    #grid > span::before { top: 33.33%; left: 0; right: 0; height: 1px; }
+    #grid > span::after  { top: 66.66%; left: 0; right: 0; height: 1px; }
+
+    /* Horní lišta */
+    #topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      padding: calc(var(--safe-top) + 10px) 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0));
+      z-index: 5;
+    }
+
+    .chip {
+      width: 46px; height: 46px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(40,40,40,0.65);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s, transform .1s;
+    }
+    .chip:active { transform: scale(0.9); }
+    .chip.active { background: #ffd60a; color: #000; }
+    .chip[disabled] { opacity: 0.35; }
+
+    /* Spodní ovládání */
+    #bottombar {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      padding: 18px 24px calc(var(--safe-bottom) + 18px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: linear-gradient(to top, rgba(0,0,0,0.6), rgba(0,0,0,0));
+      z-index: 5;
+    }
+
+    #thumb {
+      width: 54px; height: 54px;
+      border-radius: 10px;
+      background: #222;
+      border: 2px solid rgba(255,255,255,0.6);
+      object-fit: cover;
+      overflow: hidden;
+    }
+    #thumb:not([src]) { visibility: hidden; }
+
+    #shutter {
+      width: 78px; height: 78px;
+      border-radius: 50%;
+      background: #fff;
+      border: 5px solid rgba(255,255,255,0.35);
+      box-shadow: 0 0 0 3px #000 inset;
+      transition: transform .1s;
+    }
+    #shutter:active { transform: scale(0.92); }
+    #shutter.recording {
+      background: #ff3b30;
+      box-shadow: none;
+    }
+    #shutter.recording::after {
+      content: "";
+      display: block;
+      width: 26px; height: 26px;
+      margin: auto;
+      border-radius: 6px;
+      background: #fff;
+    }
+
+    #flip {
+      width: 54px; height: 54px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(40,40,40,0.65);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      font-size: 24px;
+    }
+    #flip:active { transform: scale(0.9); }
+
+    /* Přepínač foto/video */
+    #modeswitch {
+      position: fixed;
+      bottom: calc(var(--safe-bottom) + 120px);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 6px;
+      background: rgba(30,30,30,0.6);
+      backdrop-filter: blur(8px);
+      border-radius: 20px;
+      padding: 4px;
+      z-index: 5;
+    }
+    #modeswitch button {
+      border: none;
+      background: transparent;
+      color: #bbb;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 16px;
+      border-radius: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    #modeswitch button.active { background: #ffd60a; color: #000; }
+
+    /* Blesk efekt při vyfocení */
+    #flash {
+      position: fixed;
+      inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+    #flash.fire { animation: flashfx .3s ease-out; }
+    @keyframes flashfx {
+      0% { opacity: 0.9; } 100% { opacity: 0; }
+    }
+
+    /* Odpočet časovače */
+    #countdown {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 120px;
+      font-weight: 700;
+      color: #fff;
+      text-shadow: 0 4px 30px rgba(0,0,0,0.6);
+      z-index: 15;
+      pointer-events: none;
+    }
+    #countdown.on { display: flex; }
+
+    /* Ukazatel nahrávání */
+    #rectimer {
+      position: fixed;
+      top: calc(var(--safe-top) + 66px);
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0,0,0,0.5);
+      padding: 5px 12px;
+      border-radius: 14px;
+      font-variant-numeric: tabular-nums;
+      font-size: 14px;
+      z-index: 6;
+    }
+    #rectimer.on { display: flex; }
+    #rectimer .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #ff3b30;
+      animation: blink 1s infinite;
+    }
+    @keyframes blink { 50% { opacity: 0.2; } }
+
+    /* Zoom slider */
+    #zoomwrap {
+      position: fixed;
+      bottom: calc(var(--safe-bottom) + 170px);
+      left: 50%;
+      transform: translateX(-50%);
+      width: 70%;
+      max-width: 320px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      z-index: 5;
+    }
+    #zoomwrap.on { display: flex; }
+    #zoomwrap span { font-size: 12px; opacity: 0.8; min-width: 30px; text-align: center; }
+    #zoom {
+      flex: 1;
+      accent-color: #ffd60a;
+    }
+
+    /* Úvodní obrazovka / povolení */
+    #intro {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 30px;
+      text-align: center;
+      z-index: 30;
+    }
+    #intro.hidden { display: none; }
+    #intro h1 { font-size: 26px; }
+    #intro p { opacity: 0.7; font-size: 15px; line-height: 1.5; max-width: 320px; }
+    #startbtn {
+      margin-top: 10px;
+      border: none;
+      background: #ffd60a;
+      color: #000;
+      font-size: 17px;
+      font-weight: 700;
+      padding: 14px 34px;
+      border-radius: 30px;
+    }
+    #startbtn:active { transform: scale(0.96); }
+    #err {
+      color: #ff9f9f;
+      font-size: 14px;
+      max-width: 320px;
+      display: none;
+    }
+    #err.on { display: block; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <video id="video" playsinline autoplay muted></video>
+  </div>
+
+  <div id="grid"><span></span></div>
+  <div id="flash"></div>
+  <div id="countdown"></div>
+
+  <div id="rectimer"><span class="dot"></span><span id="rectime">00:00</span></div>
+
+  <div id="topbar">
+    <button class="chip" id="btnFlash" title="Blesk">⚡️</button>
+    <button class="chip" id="btnGrid" title="Mřížka">▦</button>
+    <button class="chip" id="btnTimer" title="Časovač">⏱</button>
+    <button class="chip" id="btnZoom" title="Zoom">🔍</button>
+  </div>
+
+  <div id="zoomwrap">
+    <span id="zoomval">1×</span>
+    <input type="range" id="zoom" min="1" max="5" step="0.1" value="1" />
+  </div>
+
+  <div id="modeswitch">
+    <button id="modePhoto" class="active">Foto</button>
+    <button id="modeVideo">Video</button>
+  </div>
+
+  <div id="bottombar">
+    <img id="thumb" alt="" />
+    <button id="shutter" aria-label="Vyfotit"></button>
+    <button id="flip" aria-label="Přepnout foťák">🔄</button>
+  </div>
+
+  <div id="intro">
+    <h1>📷 Foťák</h1>
+    <p>Jednoduchá appka na focení a natáčení přímo v prohlížeči. Ťukni na tlačítko a povol přístup ke kameře.</p>
+    <button id="startbtn">Spustit foťák</button>
+    <div id="err"></div>
+    <p style="font-size:12px;opacity:0.5;margin-top:20px;">Tip: v Safari přes „Sdílet → Přidat na plochu" si appku uložíš jako ikonu.</p>
+  </div>
+
+  <script>
+    const els = {
+      video: document.getElementById('video'),
+      grid: document.getElementById('grid'),
+      flash: document.getElementById('flash'),
+      countdown: document.getElementById('countdown'),
+      rectimer: document.getElementById('rectimer'),
+      rectime: document.getElementById('rectime'),
+      btnFlash: document.getElementById('btnFlash'),
+      btnGrid: document.getElementById('btnGrid'),
+      btnTimer: document.getElementById('btnTimer'),
+      btnZoom: document.getElementById('btnZoom'),
+      zoomwrap: document.getElementById('zoomwrap'),
+      zoom: document.getElementById('zoom'),
+      zoomval: document.getElementById('zoomval'),
+      shutter: document.getElementById('shutter'),
+      flip: document.getElementById('flip'),
+      thumb: document.getElementById('thumb'),
+      modePhoto: document.getElementById('modePhoto'),
+      modeVideo: document.getElementById('modeVideo'),
+      intro: document.getElementById('intro'),
+      startbtn: document.getElementById('startbtn'),
+      err: document.getElementById('err'),
+    };
+
+    let stream = null;
+    let track = null;
+    let facing = 'environment';   // 'environment' = zadní, 'user' = přední
+    let torchOn = false;
+    let timerSec = 0;             // 0 / 3 / 10
+    let mode = 'photo';           // 'photo' | 'video'
+    let recorder = null;
+    let recChunks = [];
+    let recStart = 0;
+    let recInterval = null;
+
+    // --- Spuštění kamery ---
+    async function startCamera() {
+      stopStream();
+      const constraints = {
+        audio: mode === 'video',
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+      };
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (e) {
+        // Fallback bez ideálního rozlišení
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: mode === 'video',
+            video: { facingMode: facing },
+          });
+        } catch (e2) {
+          showError(e2);
+          return;
+        }
+      }
+      els.video.srcObject = stream;
+      track = stream.getVideoTracks()[0];
+      els.video.classList.toggle('mirror', facing === 'user');
+      setupCapabilities();
+      els.intro.classList.add('hidden');
+    }
+
+    function stopStream() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        track = null;
+      }
+    }
+
+    function showError(e) {
+      els.err.textContent = 'Nepodařilo se spustit kameru: ' + (e && e.message ? e.message : e) +
+        '. Zkontroluj, že jsi povolil přístup ke kameře a že stránku otvíráš přes HTTPS.';
+      els.err.classList.add('on');
+    }
+
+    // --- Schopnosti (blesk, zoom) závisí na zařízení ---
+    function setupCapabilities() {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      // Blesk / torch
+      const hasTorch = 'torch' in caps;
+      els.btnFlash.disabled = !hasTorch;
+      torchOn = false;
+      els.btnFlash.classList.remove('active');
+      // Zoom
+      if ('zoom' in caps) {
+        els.btnZoom.disabled = false;
+        els.zoom.min = caps.zoom.min ?? 1;
+        els.zoom.max = caps.zoom.max ?? 5;
+        els.zoom.step = caps.zoom.step ?? 0.1;
+        const settings = track.getSettings ? track.getSettings() : {};
+        els.zoom.value = settings.zoom ?? caps.zoom.min ?? 1;
+        updateZoomLabel();
+      } else {
+        els.btnZoom.disabled = true;
+        els.zoomwrap.classList.remove('on');
+      }
+    }
+
+    function updateZoomLabel() {
+      els.zoomval.textContent = parseFloat(els.zoom.value).toFixed(1).replace('.0', '') + '×';
+    }
+
+    // --- Ovládací tlačítka ---
+    els.startbtn.addEventListener('click', startCamera);
+
+    els.flip.addEventListener('click', async () => {
+      facing = facing === 'environment' ? 'user' : 'environment';
+      await startCamera();
+    });
+
+    els.btnFlash.addEventListener('click', async () => {
+      if (!track) return;
+      torchOn = !torchOn;
+      try {
+        await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+        els.btnFlash.classList.toggle('active', torchOn);
+      } catch (e) {
+        torchOn = false;
+        els.btnFlash.classList.remove('active');
+      }
+    });
+
+    els.btnGrid.addEventListener('click', () => {
+      els.grid.classList.toggle('on');
+      els.btnGrid.classList.toggle('active', els.grid.classList.contains('on'));
+    });
+
+    els.btnTimer.addEventListener('click', () => {
+      timerSec = timerSec === 0 ? 3 : timerSec === 3 ? 10 : 0;
+      els.btnTimer.textContent = timerSec === 0 ? '⏱' : timerSec + 's';
+      els.btnTimer.classList.toggle('active', timerSec !== 0);
+    });
+
+    els.btnZoom.addEventListener('click', () => {
+      if (els.btnZoom.disabled) return;
+      els.zoomwrap.classList.toggle('on');
+      els.btnZoom.classList.toggle('active', els.zoomwrap.classList.contains('on'));
+    });
+
+    els.zoom.addEventListener('input', async () => {
+      if (!track) return;
+      updateZoomLabel();
+      try {
+        await track.applyConstraints({ advanced: [{ zoom: parseFloat(els.zoom.value) }] });
+      } catch (e) {}
+    });
+
+    // --- Přepínání foto / video ---
+    els.modePhoto.addEventListener('click', () => switchMode('photo'));
+    els.modeVideo.addEventListener('click', () => switchMode('video'));
+
+    async function switchMode(m) {
+      if (m === mode || recorder) return;
+      mode = m;
+      els.modePhoto.classList.toggle('active', m === 'photo');
+      els.modeVideo.classList.toggle('active', m === 'video');
+      els.shutter.classList.remove('recording');
+      // Video potřebuje audio track → restart streamu
+      await startCamera();
+    }
+
+    // --- Hlavní tlačítko (spoušť) ---
+    els.shutter.addEventListener('click', () => {
+      if (mode === 'photo') {
+        triggerWithTimer(takePhoto);
+      } else {
+        if (recorder) stopRecording();
+        else triggerWithTimer(startRecording);
+      }
+    });
+
+    function triggerWithTimer(action) {
+      if (timerSec === 0) { action(); return; }
+      let n = timerSec;
+      els.countdown.textContent = n;
+      els.countdown.classList.add('on');
+      const iv = setInterval(() => {
+        n--;
+        if (n <= 0) {
+          clearInterval(iv);
+          els.countdown.classList.remove('on');
+          action();
+        } else {
+          els.countdown.textContent = n;
+        }
+      }, 1000);
+    }
+
+    // --- Vyfocení ---
+    function takePhoto() {
+      if (!track) return;
+      const w = els.video.videoWidth;
+      const h = els.video.videoHeight;
+      if (!w || !h) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (facing === 'user') {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(els.video, 0, 0, w, h);
+
+      els.flash.classList.remove('fire');
+      void els.flash.offsetWidth;
+      els.flash.classList.add('fire');
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        els.thumb.src = url;
+        downloadBlob(blob, `foto_${timestamp()}.jpg`);
+      }, 'image/jpeg', 0.95);
+    }
+
+    // --- Nahrávání videa ---
+    function startRecording() {
+      if (!stream) return;
+      recChunks = [];
+      let options = {};
+      const types = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+      for (const t of types) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) { options.mimeType = t; break; }
+      }
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch (e) {
+        showError(e);
+        return;
+      }
+      recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) recChunks.push(ev.data); };
+      recorder.onstop = () => {
+        const type = recorder.mimeType || 'video/webm';
+        const blob = new Blob(recChunks, { type });
+        const ext = type.includes('mp4') ? 'mp4' : 'webm';
+        downloadBlob(blob, `video_${timestamp()}.${ext}`);
+        recorder = null;
+        els.shutter.classList.remove('recording');
+        els.rectimer.classList.remove('on');
+        clearInterval(recInterval);
+      };
+      recorder.start();
+      els.shutter.classList.add('recording');
+      els.rectimer.classList.add('on');
+      recStart = Date.now();
+      updateRecTime();
+      recInterval = setInterval(updateRecTime, 500);
+    }
+
+    function stopRecording() {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    }
+
+    function updateRecTime() {
+      const s = Math.floor((Date.now() - recStart) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      els.rectime.textContent = `${mm}:${ss}`;
+    }
+
+    // --- Pomocné ---
+    function downloadBlob(blob, name) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+
+    function timestamp() {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    }
+
+    // Zastav kameru při zavření stránky
+    window.addEventListener('pagehide', stopStream);
+
+    // Pokud prohlížeč getUserMedia neumí
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      els.startbtn.disabled = true;
+      showError({ message: 'Tvůj prohlížeč nepodporuje přístup ke kameře.' });
+    }
+  </script>
+</body>
+</html>
